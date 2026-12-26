@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Osiset\ShopifyApp\Contracts\ApiHelper as IApiHelper;
 use Osiset\ShopifyApp\Messaging\Events\AppInstalledEvent;
 use Osiset\ShopifyApp\Objects\Values\ShopDomain;
+use Osiset\ShopifyApp\Util;
 use Throwable;
 
 class AuthenticateShop
@@ -20,23 +21,28 @@ class AuthenticateShop
 
     public function __invoke(Request $request): array
     {
+        $shopDomain = ShopDomain::fromNative($request->get('shop'));
+
+        if ($request->has('code')) {
+            // Verify the callback before anything is installed or saved
+            $this->apiHelper->make();
+
+            if (! $this->apiHelper->verifyRequest($request->all())
+                || ! Util::verifyOAuthState($request->query('state'), $shopDomain->toNative())
+            ) {
+                return [['completed' => false, 'url' => null, 'shop_id' => null], null];
+            }
+        }
+
         $result = call_user_func(
             $this->installShopAction,
-            ShopDomain::fromNative($request->get('shop')),
+            $shopDomain,
             $request->query('code'),
             $request->query('id_token'),
         );
 
         if (! $result['completed']) {
             return [$result, false];
-        }
-
-        if ($request->has('code')) {
-            $this->apiHelper->make();
-
-            if (! $this->apiHelper->verifyRequest($request->all())) {
-                return [$result, null];
-            }
         }
 
         // On the sync queue the webhook installer runs right here. Its failure must not stop

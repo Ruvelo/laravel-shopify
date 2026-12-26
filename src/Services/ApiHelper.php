@@ -129,11 +129,19 @@ class ApiHelper implements IApiHelper
         // Fix for peruser => per-user
         $mode = $mode->isSame(AuthMode::PERUSER()) ? 'PER-USER' : $mode->toNative();
 
-        return $this->api->getAuthUrl(
+        $url = $this->api->getAuthUrl(
             $scopes,
             URL::secure(Util::getShopifyConfig('api_redirect')),
             strtolower($mode)
         );
+
+        // Add the signed state nonce the callback verifies
+        $shop = $this->getShopDomain($this->api->getSession())->toNative();
+        if ($shop === null) {
+            return $url;
+        }
+
+        return $url.'&state='.rawurlencode(Util::createOAuthState($shop));
     }
 
     /**

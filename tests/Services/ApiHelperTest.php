@@ -81,6 +81,19 @@ class ApiHelperTest extends TestCase
         );
     }
 
+    public function testBuildAuthUrlAddsASignedStateForTheShop(): void
+    {
+        $shop = factory($this->model)->create();
+
+        $url = $shop->apiHelper()->buildAuthUrl(AuthMode::OFFLINE(), 'read_content');
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+
+        $this->assertFalse(Util::verifyOAuthState($query['state'], 'other-shop.myshopify.com'));
+        $this->assertTrue(Util::verifyOAuthState($query['state'], $shop->getDomain()->toNative()));
+        // Single use
+        $this->assertFalse(Util::verifyOAuthState($query['state'], $shop->getDomain()->toNative()));
+    }
+
     public function testGetScriptTags(): void
     {
         // Create a shop

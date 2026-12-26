@@ -31,9 +31,10 @@ class AuthControllerTest extends TestCase
 
         // Check the redirect happens and location is set properly in the header.
         $response->assertViewHas('shopDomain', 'example.myshopify.com');
-        $response->assertViewHas(
-            'url',
-            'https://example.myshopify.com/admin/oauth/authorize?client_id='.Util::getShopifyConfig('api_key').'&scope=read_products%2Cwrite_products%2Cread_themes&redirect_uri=https%3A%2F%2Flocalhost%2Fauthenticate'
+        $url = $response->viewData('url');
+        $this->assertStringStartsWith(
+            'https://example.myshopify.com/admin/oauth/authorize?client_id='.Util::getShopifyConfig('api_key').'&scope=read_products%2Cwrite_products%2Cread_themes&redirect_uri=https%3A%2F%2Flocalhost%2Fauthenticate&state=',
+            $url
         );
 
         Event::assertDispatched(ShopAuthenticatedEvent::class);
@@ -44,17 +45,46 @@ class AuthControllerTest extends TestCase
         // Stub the responses
         ApiStub::stubResponses(['access_token_grant']);
 
-        // HMAC for regular tests
-        $hmac = '6f16da24e8185e717f22a3373a1928fcaea7ea2401be40ab0d160f5bed7fe55a';
-        $hmacParams = [
-            'hmac' => $hmac,
+        $hmacParams = $this->signedOAuthCallback([
             'shop' => 'example.myshopify.com',
             'code' => '1234678',
             'timestamp' => '1337178173',
-        ];
+        ]);
 
         $response = $this->call('get', '/authenticate', $hmacParams);
         $response->assertRedirect();
+    }
+
+    public function testAuthCallbackAcceptsTheStateFromTheAuthorizeUrl(): void
+    {
+        Event::fake();
+        ApiStub::stubResponses(['access_token_grant']);
+
+        // Start the install, Shopify sends the state from the authorize URL back
+        $url = $this->call('post', '/authenticate', ['shop' => 'example.myshopify.com'])->viewData('url');
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+        $this->assertNotEmpty($query['state']);
+
+        $response = $this->call('get', '/authenticate', $this->signedOAuthCallback([
+            'shop' => 'example.myshopify.com',
+            'code' => '1234678',
+            'timestamp' => '1337178173',
+            'state' => $query['state'],
+        ]));
+        $response->assertRedirect();
+    }
+
+    public function testAuthThrowExceptionForMissingState(): void
+    {
+        ApiStub::stubResponses(['access_token_grant']);
+
+        $response = $this->call('get', '/authenticate', $this->signedOAuthCallback([
+            'shop' => 'example.myshopify.com',
+            'code' => '1234678',
+            'timestamp' => '1337178173',
+            'state' => null,
+        ]));
+        $response->assertStatus(Response::HTTP_INTERNAL_SERVER_ERROR);
     }
 
     public function testAuthThrowExceptionForBadHmac(): void

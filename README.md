@@ -19,7 +19,7 @@ php artisan vendor:publish --tag=shopify-config
 ```
 ----
 
-A full-featured Laravel package for aiding in Shopify App development, similar to `shopify_app` for Rails. Works for Laravel 8 and up.
+A full-featured Laravel package for aiding in Shopify App development, similar to `shopify_app` for Rails. Works with Laravel 12 and 13 (PHP 8.2 and up; Laravel 13 needs PHP 8.3).
 
 ![Screenshot](screenshot.png)
 ![Screenshot: Billable](screenshot-billable.png)
@@ -33,7 +33,7 @@ __*__ *Wiki pages*
 - [Installation](../../wiki/Installation)*
 - [Route List](../../wiki/Route-List)*
 - [Usage](../../wiki/Usage)*
-- [Changelog](../../wiki/Changelog)*
+- [Changelog](CHANGELOG.md)
 - [Contributing Guide](CONTRIBUTING.md)
 - [LICENSE](#license)
 
@@ -60,6 +60,22 @@ Browser GET requests without a token are redirected through the existing App Bri
 When upgrading, update SPA requests and billing forms that relied on a store name or cookie to include a session token. Only the configured authentication and token-bootstrap route names are exempt from session-token authentication.
 
 Billing callbacks also retrieve the charge using the authenticated store's credentials and verify Shopify's stored return URL against the intended store and plan before changing billing state. The charge ID, billing terms, and approval status must match; changing the callback plan or substituting another charge returns HTTP 403. Already active charges do not need a second activation call. Custom billing flows must create charges with the same return URL and terms as `ChargeHelper::details()`. Changes to the app URL, callback host value, or plan terms during approval can require restarting approval. This check adds a Shopify charge lookup, with no database migration or new dependency.
+
+### OAuth state
+
+The OAuth authorize URL carries a `state` nonce, and the `/authenticate` callback is rejected (HMAC verification error) unless that state comes back intact. The callback HMAC is verified before the code is exchanged or anything is saved. The state is signed with your API secret and bound to the shop, expires after `oauth_state_ttl` seconds (default `600`, env `SHOPIFY_OAUTH_STATE_TTL`) and can be used once (it is recorded in your cache store until it expires).
+
+It is not kept in the Laravel session: the install often starts inside the Shopify admin iframe, where browsers do not keep the session cookie, so the top-level callback would never see it. Set `oauth_state_ttl` to `0` or `null` to turn the check off (not recommended). Token exchange installs (`id_token`) do not use OAuth and are unaffected.
+
+### App proxy timestamps
+
+The `auth.proxy` middleware rejects signed app proxy requests whose `timestamp` is more than `proxy_timestamp_tolerance` seconds from now (default `300`, env `SHOPIFY_PROXY_TIMESTAMP_TOLERANCE`), so a signed proxy URL cannot be replayed forever. Set it to `0` or `null` to turn the check off.
+
+### Iframe protection
+
+`IframeProtection` sets the `frame-ancestors` directive of the `Content-Security-Policy` header so only the shop's admin can frame your app. It merges into a policy that is already on the response (any other `frame-ancestors` directive is replaced, other directives are kept), and caches only the shop's domain, never the shop model or its token. Extra ancestors go in `iframe_ancestors`.
+
+It is added to the `web` middleware group by default. Set `iframe_protection_middleware_groups` to other groups to scope it, or to `[]` to turn the global registration off and add `\Osiset\ShopifyApp\Http\Middleware\IframeProtection::class` to your routes yourself.
 
 ### Expiring offline access tokens
 

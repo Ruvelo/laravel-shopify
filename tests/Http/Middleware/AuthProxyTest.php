@@ -3,6 +3,7 @@
 namespace Osiset\ShopifyApp\Test\Http\Middleware;
 
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Request;
 use Osiset\ShopifyApp\Http\Middleware\AuthProxy as AuthProxyMiddleware;
 use Osiset\ShopifyApp\Test\TestCase;
@@ -46,6 +47,67 @@ class AuthProxyTest extends TestCase
 
         // Set the app secret to match Shopify docs
         $this->app['config']->set('shopify-app.api_secret', 'hush');
+
+        // The signed timestamps above are from 2011, freeze time a minute after them
+        Carbon::setTestNow(Carbon::createFromTimestamp(1317327555 + 60));
+    }
+
+    public function tearDown(): void
+    {
+        Carbon::setTestNow();
+
+        parent::tearDown();
+    }
+
+    public function testDeniesReplayedSignatureWithOldTimestamp(): void
+    {
+        // A valid signature, replayed six minutes later
+        Carbon::setTestNow(Carbon::createFromTimestamp(1317327555 + 360));
+        Request::merge($this->queryParams);
+        Request::instance()->server->set('QUERY_STRING', $this->queryString);
+
+        $result = $this->runMiddleware(AuthProxyMiddleware::class);
+
+        $this->assertFalse($result[0]);
+        $this->assertSame(Response::HTTP_UNAUTHORIZED, $result[1]->status());
+    }
+
+    public function testDeniesTimestampTooFarInTheFuture(): void
+    {
+        Carbon::setTestNow(Carbon::createFromTimestamp(1317327555 - 360));
+        Request::merge($this->queryParams);
+        Request::instance()->server->set('QUERY_STRING', $this->queryString);
+
+        $result = $this->runMiddleware(AuthProxyMiddleware::class);
+
+        $this->assertFalse($result[0]);
+    }
+
+    public function testToleranceIsConfigurable(): void
+    {
+        Carbon::setTestNow(Carbon::createFromTimestamp(1317327555 + 360));
+        $this->app['config']->set('shopify-app.proxy_timestamp_tolerance', 600);
+        Request::merge($this->queryParams);
+        Request::instance()->server->set('QUERY_STRING', $this->queryString);
+
+        $result = $this->runMiddleware(AuthProxyMiddleware::class);
+
+        $this->assertTrue($result[0]);
+    }
+
+    public function testTimestampCheckCanBeTurnedOff(): void
+    {
+        Carbon::setTestNow(Carbon::createFromTimestamp(1317327555 + 86400 * 365));
+
+        foreach ([0, null] as $tolerance) {
+            $this->app['config']->set('shopify-app.proxy_timestamp_tolerance', $tolerance);
+            Request::merge($this->queryParams);
+            Request::instance()->server->set('QUERY_STRING', $this->queryString);
+
+            $result = $this->runMiddleware(AuthProxyMiddleware::class);
+
+            $this->assertTrue($result[0]);
+        }
     }
 
     public function testRuns(): void
