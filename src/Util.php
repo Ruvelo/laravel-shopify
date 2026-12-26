@@ -3,6 +3,8 @@
 namespace Osiset\ShopifyApp;
 
 use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Str;
 use LogicException;
@@ -217,6 +219,68 @@ class Util
         $oldSecret = self::getShopifyConfig('api_secret_old', $shop);
 
         return ! empty($oldSecret) && $oldSecret !== $secret && $verify($oldSecret);
+    }
+
+    /**
+     * Create a signed OAuth `state` nonce for a shop.
+     *
+     * The state is stateless (it does not need the session, which an embedded
+     * app cannot rely on inside the admin iframe): a random nonce, an expiry
+     * and an HMAC over both plus the shop domain, keyed with the API secret.
+     *
+     * @param string $shop The shop domain.
+     *
+     * @return string
+     */
+    public static function createOAuthState(string $shop): string
+    {
+        $ttl = (int) self::getShopifyConfig('oauth_state_ttl');
+        $payload = Str::random(32).'.'.(Carbon::now()->getTimestamp() + max($ttl, 0));
+
+        return $payload.'.'.hash_hmac('sha256', $payload.'.'.strtolower($shop), (string) self::getShopifyConfig('api_secret', $shop));
+    }
+
+    /**
+     * Verify an OAuth `state` nonce came from createOAuthState() for this shop,
+     * has not expired and has not been used before.
+     *
+     * @param mixed  $state The state from the callback.
+     * @param string $shop  The shop domain.
+     *
+     * @return bool
+     */
+    public static function verifyOAuthState($state, string $shop): bool
+    {
+        if ((int) self::getShopifyConfig('oauth_state_ttl') <= 0) {
+            // Check turned off
+            return true;
+        }
+
+        if (! is_string($state) || substr_count($state, '.') !== 2) {
+            return false;
+        }
+
+        [$nonce, $expires, $signature] = explode('.', $state);
+        if (! ctype_digit($expires) || (int) $expires < Carbon::now()->getTimestamp()) {
+            return false;
+        }
+
+        $valid = self::verifyWithApiSecrets(function ($secret) use ($nonce, $expires, $signature, $shop) {
+            return hash_equals(hash_hmac('sha256', "{$nonce}.{$expires}.".strtolower($shop), $secret), $signature);
+        }, $shop);
+
+        if (! $valid) {
+            return false;
+        }
+
+        // Single use: a replayed callback is rejected (a cache that stores nothing just skips this)
+        $key = 'shopify-oauth-state:'.hash('sha256', $nonce);
+        if (Cache::has($key)) {
+            return false;
+        }
+        Cache::put($key, true, Carbon::createFromTimestamp((int) $expires + 1));
+
+        return true;
     }
 
     /**

@@ -7,6 +7,7 @@ use Illuminate\Auth\AuthManager;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Response;
 use Osiset\ShopifyApp\Contracts\Queries\Shop as ShopQuery;
 use Osiset\ShopifyApp\Objects\Values\Hmac;
@@ -83,6 +84,11 @@ class AuthProxy
             return Response::make('Invalid proxy signature.', HttpResponse::HTTP_UNAUTHORIZED);
         }
 
+        if (! $this->isFresh(Arr::get($query, 'timestamp'))) {
+            // Signed, but too old (or from the future): a replayed proxy URL
+            return Response::make('Expired proxy signature.', HttpResponse::HTTP_UNAUTHORIZED);
+        }
+
         // Login the shop
         $shop = $this->shopQuery->getByDomain($shop);
         if ($shop) {
@@ -96,5 +102,27 @@ class AuthProxy
 
         // All good, process proxy request
         return $next($request);
+    }
+
+    /**
+     * Check the signed timestamp is within the configured tolerance.
+     *
+     * @param mixed $timestamp The timestamp from the query string.
+     *
+     * @return bool
+     */
+    protected function isFresh($timestamp): bool
+    {
+        $tolerance = (int) Util::getShopifyConfig('proxy_timestamp_tolerance');
+        if ($tolerance <= 0) {
+            // Check turned off
+            return true;
+        }
+
+        if (! is_string($timestamp) || ! ctype_digit($timestamp)) {
+            return false;
+        }
+
+        return abs(Carbon::now()->getTimestamp() - (int) $timestamp) <= $tolerance;
     }
 }

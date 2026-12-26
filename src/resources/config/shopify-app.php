@@ -201,6 +201,20 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | App Proxy Timestamp Tolerance
+    |--------------------------------------------------------------------------
+    |
+    | App proxy requests (the `auth.proxy` middleware) are rejected when their
+    | signed `timestamp` is more than this many seconds away from now, so a
+    | signed proxy URL cannot be replayed forever. Set it to 0 or null to
+    | turn the check off.
+    |
+    */
+
+    'proxy_timestamp_tolerance' => env('SHOPIFY_PROXY_TIMESTAMP_TOLERANCE', 300),
+
+    /*
+    |--------------------------------------------------------------------------
     | Shopify API Scopes
     |--------------------------------------------------------------------------
     |
@@ -325,6 +339,20 @@ return [
     */
 
     'api_redirect' => env('SHOPIFY_API_REDIRECT', '/authenticate'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | OAuth State Lifetime
+    |--------------------------------------------------------------------------
+    |
+    | The authorize URL carries a signed, single-use `state` nonce bound to the
+    | shop, and the OAuth callback is rejected unless it comes back intact
+    | within this many seconds. Set it to 0 or null to skip the check (not
+    | recommended).
+    |
+    */
+
+    'oauth_state_ttl' => env('SHOPIFY_OAUTH_STATE_TTL', 600),
 
     /*
     |--------------------------------------------------------------------------
@@ -683,7 +711,8 @@ return [
     | The middleware groups the IframeProtection middleware is added to.
     | Use this when your Shopify routes live in their own group, so the
     | rest of your web routes are left alone. Set it to an empty array
-    | to add the middleware to your routes yourself.
+    | to turn the global registration off and add the middleware to your
+    | routes yourself.
     |
     */
     'iframe_protection_middleware_groups' => ['web'],

@@ -5,6 +5,7 @@ namespace Osiset\ShopifyApp\Test\Http\Middleware;
 use Illuminate\Auth\AuthManager;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 use Osiset\ShopifyApp\Http\Middleware\IframeProtection;
 use Osiset\ShopifyApp\Storage\Queries\Shop as ShopQuery;
 use Osiset\ShopifyApp\Test\TestCase;
@@ -31,7 +32,7 @@ class IframeProtectionTest extends TestCase
         $domain = auth()->user()->name;
         $expectedHeader = "frame-ancestors https://$domain https://admin.shopify.com";
 
-        $request = new Request();
+        $request = new Request(['shop' => $shop->name]);
         $shopQueryStub = $this->createStub(ShopQuery::class);
         $shopQueryStub->method('getByDomain')->willReturn($shop);
         $next = function () {
@@ -73,7 +74,7 @@ class IframeProtectionTest extends TestCase
         $domain = auth()->user()->name;
         $expectedHeader = "frame-ancestors https://$domain https://admin.shopify.com https://example.com";
 
-        $request = new Request();
+        $request = new Request(['shop' => $shop->name]);
         $shopQueryStub = $this->createStub(ShopQuery::class);
         $shopQueryStub->method('getByDomain')->willReturn($shop);
         $next = function () {
@@ -86,5 +87,70 @@ class IframeProtectionTest extends TestCase
 
         $this->assertNotEmpty($currentHeader);
         $this->assertEquals($expectedHeader, $currentHeader);
+    }
+
+    public function testCachesOnlyTheDomainNeverTheShopModel(): void
+    {
+        $shop = factory($this->model)->create();
+
+        $middleware = new IframeProtection(new ShopQuery());
+        $response = $middleware->handle(new Request(['shop' => $shop->name]), function () {
+            return new Response('Test Response');
+        });
+
+        $this->assertSame(
+            "frame-ancestors https://{$shop->name} https://admin.shopify.com",
+            $response->headers->get('content-security-policy')
+        );
+        $this->assertSame($shop->name, Cache::get('frame-ancestors-domain_'.$shop->name));
+        $this->assertNull(Cache::get('frame-ancestors_'.$shop->name));
+    }
+
+    public function testInvalidShopParameterIsNotLookedUpOrCached(): void
+    {
+        $shopQueryMock = $this->createMock(ShopQuery::class);
+        $shopQueryMock->expects($this->never())->method('getByDomain');
+
+        $middleware = new IframeProtection($shopQueryMock);
+        $response = $middleware->handle(new Request(['shop' => 'not a shop']), function () {
+            return new Response('Test Response');
+        });
+
+        $this->assertSame(
+            'frame-ancestors https://*.myshopify.com https://admin.shopify.com',
+            $response->headers->get('content-security-policy')
+        );
+    }
+
+    public function testMergesIntoAnExistingContentSecurityPolicy(): void
+    {
+        $middleware = new IframeProtection(new ShopQuery());
+        $response = $middleware->handle(new Request(), function () {
+            $response = new Response('Test Response');
+            $response->headers->set('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; img-src *");
+
+            return $response;
+        });
+
+        $this->assertSame(
+            "default-src 'self'; img-src *; frame-ancestors https://*.myshopify.com https://admin.shopify.com",
+            $response->headers->get('content-security-policy')
+        );
+    }
+
+    public function testAddsFrameAncestorsToAPolicyWithoutIt(): void
+    {
+        $middleware = new IframeProtection(new ShopQuery());
+        $response = $middleware->handle(new Request(), function () {
+            $response = new Response('Test Response');
+            $response->headers->set('Content-Security-Policy', "script-src 'nonce-abc';");
+
+            return $response;
+        });
+
+        $this->assertSame(
+            "script-src 'nonce-abc'; frame-ancestors https://*.myshopify.com https://admin.shopify.com",
+            $response->headers->get('content-security-policy')
+        );
     }
 }

@@ -168,6 +168,29 @@ abstract class TestCase extends OrchestraTestCase
         return sprintf('%s.%s', $payload, $encodedHmac->toNative());
     }
 
+    /**
+     * Build OAuth callback query params the way Shopify sends them: a state issued by the
+     * package for the shop, and an HMAC over all params signed with the API secret.
+     */
+    protected function signedOAuthCallback(array $params): array
+    {
+        if (! array_key_exists('state', $params)) {
+            $params['state'] = Util::createOAuthState($params['shop']);
+        } elseif ($params['state'] === null) {
+            // A callback with no state at all
+            unset($params['state']);
+        }
+
+        ksort($params);
+        $pairs = [];
+        foreach ($params as $key => $value) {
+            $pairs[] = "{$key}={$value}";
+        }
+        $params['hmac'] = hash_hmac('sha256', implode('&', $pairs), Util::getShopifyConfig('api_secret'));
+
+        return $params;
+    }
+
     protected function runMiddleware(string $middleware, Request $requestInstance = null, Closure $cb = null): array
     {
         $called = false;
